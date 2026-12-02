@@ -24,7 +24,9 @@ jobs:
           php-version: ${{ matrix.php }}
           coverage: none
           extensions: mbstring, dom, ctype
-          tools: composer:2.9.8@sha256:59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890
+          tools: composer:2.9.8
+      - name: Verify Composer checksum
+        run: printf '%s  %s\n' '59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890' "$(command -v composer)" | sha256sum --check
       - run: composer validate --strict
       - if: matrix.dependencies == 'highest'
         run: composer update --no-interaction --prefer-dist --no-progress
@@ -46,7 +48,9 @@ jobs:
           php-version: '8.5'
           coverage: pcov
           extensions: mbstring, dom, ctype
-          tools: composer:2.9.8@sha256:59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890
+          tools: composer:2.9.8
+      - name: Verify Composer checksum
+        run: printf '%s  %s\n' '59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890' "$(command -v composer)" | sha256sum --check
       - run: composer validate --strict
       - run: composer update --no-interaction --prefer-dist --no-progress
       - run: composer audit

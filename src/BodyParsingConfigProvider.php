@@ -16,11 +16,25 @@ class BodyParsingConfigProvider extends \Componenta\Config\ConfigProvider
         return [
             BodyParsingMiddleware::class => static function (ContainerInterface $container): BodyParsingMiddleware {
                 return new BodyParsingMiddleware(
-                    $container->get(StreamFactoryInterface::class),
-                    $container->get(UploadedFileFactoryInterface::class),
-                    responseFactory: $container->get(ResponseFactoryInterface::class),
+                    self::getFactory($container, StreamFactoryInterface::class),
+                    self::getFactory($container, UploadedFileFactoryInterface::class),
+                    responseFactory: self::getFactory($container, ResponseFactoryInterface::class),
                 );
             },
         ];
+    }
+
+    /**
+     * @template T of object
+     * @param class-string<T> $type
+     * @return T
+     */
+    private static function getFactory(ContainerInterface $container, string $type): object
+    {
+        $factory = $container->get($type);
+        if (!$factory instanceof $type) {
+            throw new \TypeError(sprintf('Factory %s has incompatible type %s.', $type, get_debug_type($factory)));
+        }
+        return $factory;
     }
 }

@@ -58,3 +58,5 @@ Malformed input produces `BodyParsingException` (400) or a limit failure (413). 
 Multipart failures release already created upload and replay streams before returning an error. An empty filename with non-empty content is rejected. PHP form limits of zero are enforced rather than treated as unlimited; negative native limits do not disable the package's own limits.
 
 JSON nesting exhaustion is a configured resource-limit failure (413), while JSON syntax errors return 400. The original `JsonException` is retained as the cause.
+
+A seekable input stays open. The middleware attempts to restore its original position after an attempted rewind and preserves the first failure if restoring the position also fails. With a non-seekable JSON or form body, the replay stream is created after parsing succeeds. URL-encoded field counts follow the configured PHP separator and count non-empty entries. When a custom multipart parser is supplied, the lower nesting limit is used to assemble fields and uploads.

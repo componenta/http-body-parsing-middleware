@@ -56,7 +56,9 @@ jobs:
           php-version: '8.5'
           coverage: none
           extensions: mbstring, ctype
-          tools: composer:2.9.8@sha256:59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890
+          tools: composer:2.9.8
+      - name: Verify Composer checksum
+        run: printf '%s  %s\n' '59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890' "$(command -v composer)" | sha256sum --check
       - run: composer update --working-dir=integration --no-interaction --prefer-dist --no-progress
       - run: composer audit --working-dir=integration
       - run: php integration/smoke.php

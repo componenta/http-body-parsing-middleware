@@ -14,6 +14,12 @@ final readonly class MultipartParser
 {
     public function __construct(private BodyParsingLimits $limits = new BodyParsingLimits()) {}
 
+    /** @internal Limit applied when the middleware assembles fields and uploads. */
+    public function maxNestingDepth(): int
+    {
+        return $this->limits->maxNestingDepth;
+    }
+
     /** @return list<MultipartPart> */
     public function parse(string $body, string $boundary): array
     {
@@ -63,7 +69,6 @@ final readonly class MultipartParser
             maxPartBytes: min($this->limits->maxPartBytes, $outerLimits->maxPartBytes),
             maxParts: min($this->limits->maxParts, $outerLimits->maxParts),
             maxHeaderBytes: min($this->limits->maxHeaderBytes, $outerLimits->maxHeaderBytes),
-            maxNestingDepth: min($this->limits->maxNestingDepth, $outerLimits->maxNestingDepth),
         );
         $reader = new MultipartStreamReader(static function (int $length) use ($source): string {
             $chunk = $source->read($length);

@@ -60,12 +60,7 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
             if ($mediaType === 'multipart/form-data' && $request->getUploadedFiles() === []) {
                 $request = $this->parseMultipart($request);
             } elseif (in_array($mediaType, ['application/json', 'application/x-www-form-urlencoded'], true)) {
-                [$request, $body] = $this->readBody($request);
-                if ($body !== '') {
-                    $request = $mediaType === 'application/json'
-                        ? $this->parseJson($request, $body)
-                        : $this->parseForm($request, $body);
-                }
+                $request = $this->parseStructuredBody($request, $mediaType);
             }
         } catch (BodyParsingException $exception) {
             if ($this->responseFactory === null) {
@@ -75,6 +70,28 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
                 ->withHeader('Cache-Control', 'no-store');
         }
         return $handler->handle($request);
+    }
+
+    private function parseStructuredBody(ServerRequestInterface $request, string $mediaType): ServerRequestInterface
+    {
+        $source = $request->getBody();
+        $position = $this->bodyPosition($source);
+        $body = $this->readBody($source, $position);
+        if ($body !== '') {
+            $request = $mediaType === 'application/json'
+                ? $this->parseJson($request, $body)
+                : $this->parseForm($request, $body);
+        }
+        if ($position !== null) {
+            return $request;
+        }
+        $replay = $this->streamFactory->createStream($body);
+        try {
+            return $request->withBody($replay);
+        } catch (\Throwable $failure) {
+            $this->closeOwnedStream($replay, $failure);
+            throw $failure;
+        }
     }
 
     private function parseJson(ServerRequestInterface $request, string $body): ServerRequestInterface
@@ -87,7 +104,7 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
             }
             throw BodyParsingException::malformed('Invalid JSON request body.', $exception);
         }
-        $kind = match (ltrim($body, " \t\r\n")[0] ?? '') {
+        $kind = match ($body[strspn($body, " \t\r\n")] ?? '') {
             '{' => 'object',
             '[' => 'array',
             default => 'scalar',
@@ -99,11 +116,14 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
 
     private function parseForm(ServerRequestInterface $request, string $body): ServerRequestInterface
     {
-        $separators = ini_get('arg_separator.input') ?: '&';
+        $separators = ini_get('arg_separator.input');
+        if ($separators === false || $separators === '') {
+            $separators = '&';
+        }
         $nativeMax = (int) ini_get('max_input_vars');
         $nativeDepth = (int) ini_get('max_input_nesting_level');
         $maxFields = $nativeMax >= 0 ? min($this->limits->maxParts, $nativeMax) : $this->limits->maxParts;
-        $fields = preg_split('/[' . preg_quote($separators, '/') . ']/', $body, $maxFields + 1);
+        $fields = preg_split('/[' . preg_quote($separators, '/') . ']+/', $body, max(2, $maxFields + 1), PREG_SPLIT_NO_EMPTY);
         if ($fields === false) {
             throw BodyParsingException::malformed('Invalid form body.');
         }
@@ -131,26 +151,24 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
             throw BodyParsingException::malformed('Multipart boundary is required.');
         }
         $source = $request->getBody();
-        $size = $source->getSize();
-        if ($size !== null && $size > $this->limits->maxBodyBytes) {
-            throw BodyParsingException::tooLarge('Request body exceeds configured limit.');
-        }
-        $position = null;
+        $position = $this->bodyPosition($source);
         $replay = null;
-        if ($source->isSeekable()) {
-            $position = $source->tell();
-            $source->rewind();
-        } else {
+        if ($position === null) {
             $replay = $this->copyBodyToTemporaryStream($source);
             $source = $replay;
         }
         $fields = [];
         $files = [];
         $ownedUploads = [];
+        $failure = null;
         try {
             try {
+                if ($position !== null) {
+                    $source->rewind();
+                }
                 foreach ($this->multipartParser->parseStream($source, $boundary, $this->streamFactory, $this->limits) as [$part, $stream]) {
                     $transferred = false;
+                    $partFailure = null;
                     try {
                         $name = $part->getName();
                         if ($name === null) {
@@ -168,9 +186,9 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
                             if (strlen($decoded) > $this->limits->maxPartBytes) {
                                 throw BodyParsingException::tooLarge('Multipart part exceeds configured limit.');
                             }
-                            $decodedStream = $this->streamFactory->createStream($decoded);
-                            $stream->close();
-                            $stream = $decodedStream;
+                            $encodedStream = $stream;
+                            $stream = $this->streamFactory->createStream($decoded);
+                            $encodedStream->close();
                         }
                         if ($filename !== null) {
                             if ($filename === '' && $stream->read(1) !== '') {
@@ -183,16 +201,18 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
                         } else {
                             $this->assign($fields, $name, $stream->getContents(), false);
                         }
+                    } catch (\Throwable $partFailure) {
+                        throw $partFailure;
                     } finally {
                         if (!$transferred) {
-                            $stream->close();
+                            $this->closeOwnedStream($stream, $partFailure);
                         }
                     }
                 }
+            } catch (\Throwable $failure) {
+                throw $failure;
             } finally {
-                if ($position !== null) {
-                    $source->seek($position);
-                }
+                $this->restoreBodyPosition($source, $position, $failure);
             }
             if ($replay !== null) {
                 $replay->rewind();
@@ -204,20 +224,46 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
             // No request reached the application. Do not rely on a particular
             // PSR-7 implementation's destructors to release temporary files.
             foreach ($ownedUploads as $uploadStream) {
-                try {
-                    $uploadStream->close();
-                } catch (\Throwable) {
-                    // Preserve the original failure while releasing other streams.
-                }
+                $this->closeOwnedStream($uploadStream, $exception);
             }
             if ($replay !== null) {
-                try {
-                    $replay->close();
-                } catch (\Throwable) {
-                    // Preserve the original failure.
-                }
+                $this->closeOwnedStream($replay, $exception);
             }
             throw $exception;
+        }
+    }
+
+    private function bodyPosition(StreamInterface $stream): ?int
+    {
+        $size = $stream->getSize();
+        if ($size !== null && $size > $this->limits->maxBodyBytes) {
+            throw BodyParsingException::tooLarge('Request body exceeds configured limit.');
+        }
+        return $stream->isSeekable() ? $stream->tell() : null;
+    }
+
+    private function restoreBodyPosition(StreamInterface $stream, ?int $position, ?\Throwable $failure): void
+    {
+        if ($position === null) {
+            return;
+        }
+        try {
+            $stream->seek($position);
+        } catch (\Throwable $exception) {
+            if ($failure === null) {
+                throw $exception;
+            }
+        }
+    }
+
+    private function closeOwnedStream(StreamInterface $stream, ?\Throwable $failure): void
+    {
+        try {
+            $stream->close();
+        } catch (\Throwable $exception) {
+            if ($failure === null) {
+                throw $exception;
+            }
         }
     }
 
@@ -268,21 +314,14 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
         );
     }
 
-    /** @return array{ServerRequestInterface, string} */
-    private function readBody(ServerRequestInterface $request): array
+    private function readBody(StreamInterface $stream, ?int $position): string
     {
-        $stream = $request->getBody();
-        $size = $stream->getSize();
-        if ($size !== null && $size > $this->limits->maxBodyBytes) {
-            throw BodyParsingException::tooLarge('Request body exceeds configured limit.');
-        }
-        $position = null;
-        if ($stream->isSeekable()) {
-            $position = $stream->tell();
-            $stream->rewind();
-        }
         $body = '';
+        $failure = null;
         try {
+            if ($position !== null) {
+                $stream->rewind();
+            }
             while (true) {
                 $remaining = $this->limits->maxBodyBytes - strlen($body);
                 $chunk = $stream->read(min(8192, $remaining + 1));
@@ -297,15 +336,12 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
                     throw BodyParsingException::tooLarge('Request body exceeds configured limit.');
                 }
             }
+        } catch (\Throwable $failure) {
+            throw $failure;
         } finally {
-            if ($position !== null) {
-                $stream->seek($position);
-            }
+            $this->restoreBodyPosition($stream, $position, $failure);
         }
-        if ($position === null) {
-            $request = $request->withBody($this->streamFactory->createStream($body));
-        }
-        return [$request, $body];
+        return $body;
     }
 
     /** @param array<array-key, mixed> $target */
@@ -321,7 +357,7 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
         }
         preg_match_all('/\[([^\[\]]*)\]/', $parts[2], $matches);
         $keys = [strtr($parts[1], '. ', '__'), ...$matches[1]];
-        if (count($keys) - 1 > $this->limits->maxNestingDepth) {
+        if (count($keys) - 1 > min($this->limits->maxNestingDepth, $this->multipartParser->maxNestingDepth())) {
             throw BodyParsingException::tooLarge('Multipart nesting exceeds configured limit.');
         }
         $leaf = array_pop($keys);
@@ -344,12 +380,12 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
             $this->ensureAppendable($current);
             $current[] = $value;
         } elseif ($upload && isset($current[$leaf])) {
-            $existing = $current[$leaf];
+            $existing = &$current[$leaf];
             if ($existing instanceof UploadedFileInterface) {
-                $current[$leaf] = [$existing, $value];
+                $existing = [$existing, $value];
             } elseif (is_array($existing) && array_is_list($existing) && array_all($existing, static fn(mixed $item): bool => $item instanceof UploadedFileInterface)) {
-                $this->ensureAppendable($current[$leaf]);
-                $current[$leaf][] = $value;
+                $this->ensureAppendable($existing);
+                $existing[] = $value;
             } else {
                 throw BodyParsingException::malformed('Conflicting multipart upload field shapes.');
             }

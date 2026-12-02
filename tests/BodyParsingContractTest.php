@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Http\Middleware\Tests;
 
+use Componenta\Http\Middleware\Body\MultipartParser;
 use Componenta\Http\Middleware\BodyParsingException;
 use Componenta\Http\Middleware\BodyParsingLimits;
 use Componenta\Http\Middleware\BodyParsingMiddleware;
@@ -12,6 +13,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Message\StreamInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
@@ -125,6 +127,159 @@ final class BodyParsingContractTest extends TestCase
         self::assertSame(204, $middleware->process($request, $handler)->getStatusCode());
         self::assertSame(['a' => 1], $handler->request?->getParsedBody());
         self::assertSame(3, $stream->tell());
+    }
+
+    public static function seekableBodyTypes(): iterable
+    {
+        yield ['application/json'];
+        yield ['multipart/form-data; boundary=b'];
+    }
+
+    #[DataProvider('seekableBodyTypes')]
+    public function testBorrowedBodyRestorePreservesTheReadFailure(string $contentType): void
+    {
+        $factory = new Psr17Factory();
+        $handler = $this->handler();
+        $source = $this->createMock(StreamInterface::class);
+        $failure = new \RuntimeException('Read failed.');
+        $source->method('isSeekable')->willReturn(true);
+        $source->method('tell')->willReturn(3);
+        $source->expects(self::once())->method('rewind');
+        $source->expects(self::once())->method('read')->willThrowException($failure);
+        $source->expects(self::once())->method('seek')->with(3)
+            ->willThrowException(new \RuntimeException('Restore failed.'));
+        $source->expects(self::never())->method('close');
+        $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', $contentType)->withBody($source);
+
+        try {
+            (new BodyParsingMiddleware($factory, $factory, responseFactory: $factory))->process($request, $handler);
+            self::fail('A failed read reached the handler.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame($failure, $exception);
+            self::assertNull($handler->request);
+        }
+    }
+
+    #[DataProvider('seekableBodyTypes')]
+    public function testBorrowedBodyRestoreIsAttemptedAfterFailedRewind(string $contentType): void
+    {
+        $factory = new Psr17Factory();
+        $handler = $this->handler();
+        $source = $this->createMock(StreamInterface::class);
+        $failure = new \RuntimeException('Rewind failed.');
+        $source->method('isSeekable')->willReturn(true);
+        $source->method('tell')->willReturn(3);
+        $source->expects(self::once())->method('rewind')->willThrowException($failure);
+        $source->expects(self::once())->method('seek')->with(3);
+        $source->expects(self::never())->method('read');
+        $source->expects(self::never())->method('close');
+        $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', $contentType)->withBody($source);
+
+        try {
+            (new BodyParsingMiddleware($factory, $factory, responseFactory: $factory))->process($request, $handler);
+            self::fail('A failed rewind reached the handler.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame($failure, $exception);
+            self::assertNull($handler->request);
+        }
+    }
+
+    public function testRejectedNonSeekableJsonDoesNotAllocateAReplayStream(): void
+    {
+        $factory = new Psr17Factory();
+        $handler = $this->handler();
+        $source = $this->createMock(StreamInterface::class);
+        $source->method('isSeekable')->willReturn(false);
+        $source->method('eof')->willReturn(true);
+        $source->method('read')->willReturnOnConsecutiveCalls('{', '');
+        $source->expects(self::never())->method('close');
+        $streams = $this->createMock(StreamFactoryInterface::class);
+        $streams->expects(self::never())->method('createStream');
+        $middleware = new BodyParsingMiddleware($streams, $factory, responseFactory: $factory);
+        $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', 'application/json')->withBody($source);
+
+        self::assertSame(400, $middleware->process($request, $handler)->getStatusCode());
+        self::assertNull($handler->request);
+    }
+
+    public function testFailedReplayAttachmentClosesTheOwnedStream(): void
+    {
+        $factory = new Psr17Factory();
+        $handler = $this->handler();
+        $failure = new \RuntimeException('Attaching the replay stream failed.');
+        $source = $this->createStub(StreamInterface::class);
+        $source->method('isSeekable')->willReturn(false);
+        $source->method('eof')->willReturn(true);
+        $source->method('read')->willReturnOnConsecutiveCalls('name=Alice', '');
+        $replay = $this->createMock(StreamInterface::class);
+        $replay->expects(self::once())->method('close')->willThrowException(new \RuntimeException('Closing the replay failed.'));
+        $streams = $this->createMock(StreamFactoryInterface::class);
+        $streams->expects(self::once())->method('createStream')->with('name=Alice')->willReturn($replay);
+        $request = $this->createMock(ServerRequestInterface::class);
+        $request->method('getMethod')->willReturn('POST');
+        $request->method('hasHeader')->willReturn(true);
+        $request->method('getHeader')->willReturn(['application/x-www-form-urlencoded']);
+        $request->method('getBody')->willReturn($source);
+        $request->expects(self::once())->method('withParsedBody')->with(['name' => 'Alice'])->willReturnSelf();
+        $request->expects(self::once())->method('withBody')->with($replay)->willThrowException($failure);
+
+        try {
+            (new BodyParsingMiddleware($streams, $factory, responseFactory: $factory))->process($request, $handler);
+            self::fail('A failed attachment reached the handler.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame($failure, $exception);
+            self::assertNull($handler->request);
+        }
+    }
+
+    public function testRestoreFailureAfterReadingPreventsDownstreamUse(): void
+    {
+        $factory = new Psr17Factory();
+        $handler = $this->handler();
+        $failure = new \RuntimeException('Restore failed.');
+        $source = $this->createMock(StreamInterface::class);
+        $source->method('isSeekable')->willReturn(true);
+        $source->method('tell')->willReturn(3);
+        $source->method('eof')->willReturn(true);
+        $source->method('read')->willReturnOnConsecutiveCalls('{"name":"Alice"}', '');
+        $source->expects(self::once())->method('seek')->with(3)->willThrowException($failure);
+        $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', 'application/json')->withBody($source);
+
+        try {
+            (new BodyParsingMiddleware($factory, $factory, responseFactory: $factory))->process($request, $handler);
+            self::fail('A failed restore reached the handler.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame($failure, $exception);
+            self::assertNull($handler->request);
+        }
+    }
+
+    public function testFormLimitCountsNonEmptyFields(): void
+    {
+        $factory = new Psr17Factory();
+        $handler = $this->handler();
+        $request = $factory->createServerRequest('POST', '/')
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withBody($factory->createStream('&&name=Alice&&'));
+        $middleware = new BodyParsingMiddleware($factory, $factory, limits: new BodyParsingLimits(maxParts: 1), responseFactory: $factory);
+
+        self::assertSame(204, $middleware->process($request, $handler)->getStatusCode());
+        self::assertSame(['name' => 'Alice'], $handler->request?->getParsedBody());
+    }
+
+    public function testMultipartFieldNestingUsesTheStricterParserLimit(): void
+    {
+        $factory = new Psr17Factory();
+        $handler = $this->handler();
+        $parser = new MultipartParser(new BodyParsingLimits(maxNestingDepth: 1));
+        $middleware = new BodyParsingMiddleware($factory, $factory, $parser, responseFactory: $factory);
+        $body = "--b\r\nContent-Disposition: form-data; name=\"profile[address][city]\"\r\n\r\nParis\r\n--b--\r\n";
+        $request = $factory->createServerRequest('POST', '/')
+            ->withHeader('Content-Type', 'multipart/form-data; boundary=b')
+            ->withBody($factory->createStream($body));
+
+        self::assertSame(413, $middleware->process($request, $handler)->getStatusCode());
+        self::assertNull($handler->request);
     }
 
     public function testNoProgressNonSeekableStreamIsRejected(): void

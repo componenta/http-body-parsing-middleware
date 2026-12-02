@@ -35,4 +35,15 @@ final class BodyParsingConfigProviderTest extends TestCase
             ->withBody($factory->createStream('{'));
         self::assertSame(400, $middleware->process($request, $handler)->getStatusCode());
     }
+
+    public function testProviderReportsAnIncompatibleFactory(): void
+    {
+        $config = (new BodyParsingConfigProvider())();
+        $container = $this->createStub(ContainerInterface::class);
+        $container->method('get')->willReturn(new \stdClass());
+
+        $this->expectException(\TypeError::class);
+        $this->expectExceptionMessage('Psr\\Http\\Message\\StreamFactoryInterface');
+        $config[ConfigKey::DEPENDENCIES][ConfigKey::FACTORIES][BodyParsingMiddleware::class]($container);
+    }
 }
