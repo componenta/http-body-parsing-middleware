@@ -1,14 +1,6 @@
 name: Middleware integration (DI 6)
 
 on:
-  push:
-    branches:
-      - fix/middleware-security-audit
-    paths:
-      - 'src/**'
-      - 'integration/**'
-      - 'composer.json'
-      - '.github/workflows/integration.yml'
   workflow_dispatch:
 
 permissions:

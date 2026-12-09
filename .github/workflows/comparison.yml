@@ -1,12 +1,6 @@
 name: Comparative PHPBench
 
 on:
-  push:
-    branches:
-      - fix/middleware-security-audit
-    paths:
-      - 'integration/comparison/**'
-      - '.github/workflows/comparison.yml'
   workflow_dispatch:
 
 permissions:
