@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Http\Middleware\Body;
 
+use Componenta\Http\HttpToken;
 use Componenta\Http\Middleware\BodyParsingException;
 use Componenta\Http\Middleware\BodyParsingLimits;
 
@@ -186,7 +187,7 @@ final class MultipartStreamReader
         $headers = [];
         foreach (explode("\n", $unfolded) as $line) {
             $pair = explode(':', str_ends_with($line, "\r") ? substr($line, 0, -1) : $line, 2);
-            if (count($pair) !== 2 || preg_match("@^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$@D", $pair[0]) !== 1) {
+            if (count($pair) !== 2 || !HttpToken::isValid($pair[0])) {
                 throw BodyParsingException::malformed('Invalid multipart header name.');
             }
             $name = strtolower($pair[0]);
