@@ -29,7 +29,7 @@ jobs:
         run: |
           mkdir .ci-under-test
           git archive HEAD | tar -x -C .ci-under-test
-      -  name: Pin componenta/http for shared HTTP tokens
+      - name: Pin componenta/http for shared HTTP tokens
         if: github.ref == 'refs/heads/refactor/shared-http-tokens'
         working-directory: integration
         shell: bash
@@ -52,7 +52,7 @@ jobs:
           ' "$manifest")"
           composer config repositories.http-token-commit --json "$repository"
       - run: composer update --working-dir=integration --no-interaction --prefer-dist --no-progress
-      -  name: Verify the installed HTTP token source
+      - name: Verify the installed HTTP token source
         if: github.ref == 'refs/heads/refactor/shared-http-tokens'
         working-directory: integration
         shell: bash
