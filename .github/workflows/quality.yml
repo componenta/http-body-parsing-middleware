@@ -7,6 +7,9 @@ on:
 permissions:
   contents: read
 
+env:
+  HTTP_TOKEN_SOURCE_SHA: a55b8d4affaa28c550f666402933ef7b199752e0
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -28,10 +31,50 @@ jobs:
       - name: Verify Composer checksum
         run: printf '%s  %s\n' '59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890' "$(command -v composer)" | sha256sum --check
       - run: composer validate --strict
+      - &pin_http_tokens
+
+        name: Pin componenta/http for shared HTTP tokens
+        if: github.ref == 'refs/heads/refactor/shared-http-tokens'
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/componenta-http-composer.json"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://raw.githubusercontent.com/componenta/http/$HTTP_TOKEN_SOURCE_SHA/composer.json" \
+            --output "$manifest"
+          repository="$(php -r '
+              $package = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+              $sha = getenv("HTTP_TOKEN_SOURCE_SHA");
+              $package["version"] = "2.1.0";
+              $package["dist"] = [
+                  "type" => "zip",
+                  "url" => "https://api.github.com/repos/componenta/http/zipball/" . $sha,
+                  "reference" => $sha,
+              ];
+              echo json_encode(["type" => "package", "package" => $package], JSON_THROW_ON_ERROR);
+          ' "$manifest")"
+          composer config repositories.http-token-commit --json "$repository"
       - if: matrix.dependencies == 'highest'
         run: composer update --no-interaction --prefer-dist --no-progress
       - if: matrix.dependencies == 'lowest'
         run: composer update --no-interaction --prefer-dist --prefer-lowest --prefer-stable --no-progress
+      - &verify_http_tokens
+
+        name: Verify the installed HTTP token source
+        if: github.ref == 'refs/heads/refactor/shared-http-tokens'
+        shell: bash
+        run: |
+          php -r '
+              $lock = json_decode(file_get_contents("composer.lock"), true, flags: JSON_THROW_ON_ERROR);
+              $packages = array_column($lock["packages"], null, "name");
+              $dist = $packages["componenta/http"]["dist"] ?? [];
+              $sha = getenv("HTTP_TOKEN_SOURCE_SHA");
+              if (($dist["type"] ?? null) !== "zip" || ($dist["reference"] ?? null) !== $sha
+                  || ($dist["url"] ?? null) !== "https://api.github.com/repos/componenta/http/zipball/" . $sha) {
+                  throw new RuntimeException("Expected the pinned HTTP token source in Composer lock.");
+              }
+              echo "Verified componenta/http ", $sha, PHP_EOL;
+          '
       - run: composer audit
       - run: composer check
       - if: matrix.php == '8.5' && matrix.dependencies == 'highest'
@@ -52,6 +95,8 @@ jobs:
       - name: Verify Composer checksum
         run: printf '%s  %s\n' '59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890' "$(command -v composer)" | sha256sum --check
       - run: composer validate --strict
+      - *pin_http_tokens
       - run: composer update --no-interaction --prefer-dist --no-progress
+      - *verify_http_tokens
       - run: composer audit
       - run: composer mutation
