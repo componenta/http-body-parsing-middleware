@@ -31,6 +31,9 @@ jobs:
       - name: Verify Composer checksum
         run: printf '%s  %s\n' '59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890' "$(command -v composer)" | sha256sum --check
       - run: composer validate --strict
+      - uses: componenta/skeleton/.github/actions/source-packages@2a2a36d876f9ab1857c748f225901165f48e9fde
+        with:
+          packages: config http
       - &pin_http_tokens
 
         name: Pin componenta/http for shared HTTP tokens
@@ -97,6 +100,9 @@ jobs:
       - name: Verify Composer checksum
         run: printf '%s  %s\n' '59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890' "$(command -v composer)" | sha256sum --check
       - run: composer validate --strict
+      - uses: componenta/skeleton/.github/actions/source-packages@2a2a36d876f9ab1857c748f225901165f48e9fde
+        with:
+          packages: config http
       - *pin_http_tokens
       - run: composer update --no-interaction --prefer-dist --no-progress
       - *verify_http_tokens
