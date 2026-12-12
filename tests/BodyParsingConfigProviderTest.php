@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Componenta\Http\Middleware\Tests;
 
+use Componenta\Config\Config;
 use Componenta\Config\ConfigKey;
+use Componenta\Config\ContainerValue;
+use Componenta\Config\Environment;
+use Componenta\Config\Exception\InvalidContainerValueException;
 use Componenta\Http\Middleware\BodyParsingConfigProvider;
 use Componenta\Http\Middleware\BodyParsingMiddleware;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -22,7 +26,8 @@ final class BodyParsingConfigProviderTest extends TestCase
         $factory = new Psr17Factory();
         $container = $this->createStub(ContainerInterface::class);
         $container->method('get')->willReturn($factory);
-        $middleware = $config[ConfigKey::DEPENDENCIES][ConfigKey::FACTORIES][BodyParsingMiddleware::class]($container);
+        $factoryValue = new ContainerValue($container, new Config([], new Environment([])));
+        $middleware = $config[ConfigKey::DEPENDENCIES][ConfigKey::FACTORIES][BodyParsingMiddleware::class]($factoryValue);
         self::assertInstanceOf(BodyParsingMiddleware::class, $middleware);
         $handler = new class implements RequestHandlerInterface {
             public function handle(ServerRequestInterface $request): ResponseInterface
@@ -42,8 +47,9 @@ final class BodyParsingConfigProviderTest extends TestCase
         $container = $this->createStub(ContainerInterface::class);
         $container->method('get')->willReturn(new \stdClass());
 
-        $this->expectException(\TypeError::class);
+        $this->expectException(InvalidContainerValueException::class);
         $this->expectExceptionMessage('Psr\\Http\\Message\\StreamFactoryInterface');
-        $config[ConfigKey::DEPENDENCIES][ConfigKey::FACTORIES][BodyParsingMiddleware::class]($container);
+        $factoryValue = new ContainerValue($container, new Config([], new Environment([])));
+        $config[ConfigKey::DEPENDENCIES][ConfigKey::FACTORIES][BodyParsingMiddleware::class]($factoryValue);
     }
 }

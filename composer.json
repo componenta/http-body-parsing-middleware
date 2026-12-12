@@ -6,7 +6,7 @@
     "require": {
         "php": "^8.4",
         "ext-mbstring": "*",
-        "componenta/config": "^3.0 || ^4.0",
+        "componenta/config": "^4.1",
         "componenta/http": "^2.1",
         "psr/container": "^2.0",
         "psr/http-factory": "^1.1",

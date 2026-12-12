@@ -17,7 +17,7 @@
     ],
     "require": {
         "php": "^8.5.13",
-        "componenta/config": "^4.0",
+        "componenta/config": "^4.1",
         "componenta/di": "^6.0",
         "componenta/session": "^2.0",
         "componenta/http-body-parsing-middleware": "^2.0",

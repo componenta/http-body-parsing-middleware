@@ -16,6 +16,8 @@ composer require componenta/http-body-parsing-middleware
 
 ## Конфигурация
 
+Фабрика middleware принимает `Componenta\Config\ContainerValue` из `componenta/config ^4.1`. Перед созданием middleware контейнер проверяет каждый сервис PSR-17 по соответствующему интерфейсу.
+
 Провайдер регистрирует `BodyParsingMiddleware` из:
 
 - `StreamFactoryInterface`

@@ -6,6 +6,7 @@ require __DIR__ . '/vendor/autoload.php';
 
 use Componenta\Config\Config;
 use Componenta\Config\ConfigKey;
+use Componenta\Config\ContainerValue;
 use Componenta\Config\DependencyDefinitions;
 use Componenta\Config\Environment;
 use Componenta\DI\ContainerFactory;
@@ -23,7 +24,6 @@ use Componenta\Session\Session;
 use Componenta\Session\SessionId;
 use Componenta\Session\SessionInterface;
 use Nyholm\Psr7\Factory\Psr17Factory;
-use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -69,19 +69,19 @@ function runIntegration(bool $targeted): void
             UploadedFileFactoryInterface::class => Psr17Factory::class,
         ];
         $dependencies[ConfigKey::FACTORIES] += [
-            TrustedProxyMiddleware::class => static fn(ContainerInterface $c): TrustedProxyMiddleware =>
+            TrustedProxyMiddleware::class => static fn(ContainerValue $c): TrustedProxyMiddleware =>
                 new TrustedProxyMiddleware(new TrustedProxyConfiguration(['10.0.0.1'])),
-            CorsMiddleware::class => static fn(ContainerInterface $c): CorsMiddleware =>
+            CorsMiddleware::class => static fn(ContainerValue $c): CorsMiddleware =>
                 new CorsMiddleware(new CorsConfiguration(
                     allowedOrigins: ['https://shop.example.test'],
                     allowedMethods: ['GET', 'POST'],
                     allowedHeaders: ['Content-Type', 'X-CSRF-Token'],
                     allowCredentials: true,
                 ), $c->get(ResponseFactoryInterface::class)),
-            ThrottleMiddleware::class => static fn(ContainerInterface $c): ThrottleMiddleware =>
+            ThrottleMiddleware::class => static fn(ContainerValue $c): ThrottleMiddleware =>
                 new ThrottleMiddleware(new FileRateLimiter($directory, static fn(): int => 100),
                     $c->get(ResponseFactoryInterface::class), limit: 4, policy: 'integration'),
-            CsrfMiddleware::class => static fn(ContainerInterface $c): CsrfMiddleware =>
+            CsrfMiddleware::class => static fn(ContainerValue $c): CsrfMiddleware =>
                 new CsrfMiddleware(SessionCsrfTokenManager::fromRequest(...),
                     $c->get(ResponseFactoryInterface::class), exposeTokenManager: false),
         ];
