@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Http\Middleware\Body;
 
+use Componenta\Http\HttpToken;
 use Componenta\Http\Middleware\BodyParsingException;
 
 /** @internal */
@@ -26,9 +27,7 @@ final class HeaderParameters
             }
             self::skipOws($value, $offset);
             $start = $offset;
-            while ($offset < $length && self::tokenChar($value[$offset])) {
-                ++$offset;
-            }
+            $offset += HttpToken::prefixLength($value, $offset);
             $name = strtolower(substr($value, $start, $offset - $start));
             self::skipOws($value, $offset);
             if ($name === '' || isset($parameters[$name]) || $offset >= $length || $value[$offset++] !== '=') {
@@ -64,9 +63,7 @@ final class HeaderParameters
                 }
             } else {
                 $start = $offset;
-                while ($offset < $length && self::tokenChar($value[$offset])) {
-                    ++$offset;
-                }
+                $offset += HttpToken::prefixLength($value, $offset);
                 if ($offset === $start) {
                     throw BodyParsingException::malformed('Empty header parameter.');
                 }
@@ -76,12 +73,6 @@ final class HeaderParameters
             self::skipOws($value, $offset);
         }
         return [$type, $parameters];
-    }
-
-    private static function tokenChar(string $char): bool
-    {
-        return ctype_alnum($char) && ord($char) < 128
-            || str_contains("!#$%&'*+-.^_\x60|~", $char);
     }
 
     private static function skipOws(string $value, int &$offset): void

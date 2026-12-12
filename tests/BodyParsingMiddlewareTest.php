@@ -40,6 +40,16 @@ final class BodyParsingMiddlewareTest extends TestCase
         self::assertSame($expected, $multipart->getParsedBody());
     }
 
+    public function testMultipartUnquotedTokenParametersPreservePunctuation(): void
+    {
+        $request = $this->parse(
+            'multipart/form-data; X-Mode^=plain+~; boundary=scan+part',
+            "--scan+part\r\nContent-Disposition: form-data;\tNAME = field+\x60|~\r\n\r\nAlice\r\n--scan+part--\r\n",
+        );
+
+        self::assertSame(["field+\x60|~" => 'Alice'], $request->getParsedBody());
+    }
+
     public function testUploadedFilesNormalizeOnlyTheRootAndPreserveArrayOrder(): void
     {
         $body = "--test-boundary\r\n"
