@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 env:
-  HTTP_TOKEN_SOURCE_SHA: a55b8d4affaa28c550f666402933ef7b199752e0
+  HTTP_TOKEN_SOURCE_SHA: c065802ff7311a596849477402b05742070c388f
 
 jobs:
   integration:
@@ -30,7 +30,7 @@ jobs:
           mkdir .ci-under-test
           git archive HEAD | tar -x -C .ci-under-test
       - name: Pin componenta/http for shared HTTP tokens
-        if: github.ref == 'refs/heads/refactor/shared-http-tokens'
+        if: github.ref == 'refs/heads/refactor/shared-http-token-scan'
         working-directory: integration
         shell: bash
         run: |
@@ -53,17 +53,19 @@ jobs:
           composer config repositories.http-token-commit --json "$repository"
       - run: composer update --working-dir=integration --no-interaction --prefer-dist --no-progress
       - name: Verify the installed HTTP token source
-        if: github.ref == 'refs/heads/refactor/shared-http-tokens'
+        if: github.ref == 'refs/heads/refactor/shared-http-token-scan'
         working-directory: integration
         shell: bash
         run: |
           php -r '
+              require "vendor/autoload.php";
               $lock = json_decode(file_get_contents("composer.lock"), true, flags: JSON_THROW_ON_ERROR);
               $packages = array_column($lock["packages"], null, "name");
               $dist = $packages["componenta/http"]["dist"] ?? [];
               $sha = getenv("HTTP_TOKEN_SOURCE_SHA");
               if (($dist["type"] ?? null) !== "zip" || ($dist["reference"] ?? null) !== $sha
-                  || ($dist["url"] ?? null) !== "https://api.github.com/repos/componenta/http/zipball/" . $sha) {
+                  || ($dist["url"] ?? null) !== "https://api.github.com/repos/componenta/http/zipball/" . $sha
+                  || Composer\InstalledVersions::getReference("componenta/http") !== $sha) {
                   throw new RuntimeException("Expected the pinned HTTP token source in Composer lock.");
               }
               echo "Verified componenta/http ", $sha, PHP_EOL;
