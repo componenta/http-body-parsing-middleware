@@ -77,13 +77,13 @@ function runIntegration(bool $targeted): void
                     allowedMethods: ['GET', 'POST'],
                     allowedHeaders: ['Content-Type', 'X-CSRF-Token'],
                     allowCredentials: true,
-                ), $c->get(ResponseFactoryInterface::class)),
+                ), $c->service(ResponseFactoryInterface::class)),
             ThrottleMiddleware::class => static fn(ContainerValue $c): ThrottleMiddleware =>
                 new ThrottleMiddleware(new FileRateLimiter($directory, static fn(): int => 100),
-                    $c->get(ResponseFactoryInterface::class), limit: 4, policy: 'integration'),
+                    $c->service(ResponseFactoryInterface::class), limit: 4, policy: 'integration'),
             CsrfMiddleware::class => static fn(ContainerValue $c): CsrfMiddleware =>
                 new CsrfMiddleware(SessionCsrfTokenManager::fromRequest(...),
-                    $c->get(ResponseFactoryInterface::class), exposeTokenManager: false),
+                    $c->service(ResponseFactoryInterface::class), exposeTokenManager: false),
         ];
         $assembly = new ContainerFactory();
         $config = new Config([], new Environment([]));

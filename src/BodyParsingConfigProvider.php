@@ -16,9 +16,9 @@ class BodyParsingConfigProvider extends \Componenta\Config\ConfigProvider
         return [
             BodyParsingMiddleware::class => static function (ContainerValue $container): BodyParsingMiddleware {
                 return new BodyParsingMiddleware(
-                    $container->get(StreamFactoryInterface::class),
-                    $container->get(UploadedFileFactoryInterface::class),
-                    responseFactory: $container->get(ResponseFactoryInterface::class),
+                    $container->service(StreamFactoryInterface::class),
+                    $container->service(UploadedFileFactoryInterface::class),
+                    responseFactory: $container->service(ResponseFactoryInterface::class),
                 );
             },
         ];

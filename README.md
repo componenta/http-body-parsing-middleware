@@ -16,7 +16,7 @@ The package exposes `Componenta\Http\Middleware\BodyParsingConfigProvider` throu
 
 ## Configuration
 
-The middleware factory takes `Componenta\Config\ContainerValue` from `componenta/config ^4.1`. It checks each PSR-17 service against its interface before constructing the middleware.
+The middleware factory takes `Componenta\Config\ContainerValue` from `componenta/config ^4.1`. It resolves each PSR-17 dependency through `service()` before constructing the middleware.
 
 The config provider registers `BodyParsingMiddleware` from:
 
