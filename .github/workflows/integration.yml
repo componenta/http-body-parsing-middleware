@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 env:
-  HTTP_TOKEN_SOURCE_SHA: c065802ff7311a596849477402b05742070c388f
+  HTTP_TOKEN_SOURCE_SHA: d4706875396bdea2462aa4efa1a458c0ec1a3f89
 
 jobs:
   integration:
@@ -29,31 +29,13 @@ jobs:
         run: |
           mkdir .ci-under-test
           git archive HEAD | tar -x -C .ci-under-test
-      - name: Pin componenta/http for shared HTTP tokens
-        if: github.ref == 'refs/heads/refactor/shared-http-token-scan'
-        working-directory: integration
-        shell: bash
-        run: |
-          set -euo pipefail
-          manifest="$RUNNER_TEMP/componenta-http-composer.json"
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://raw.githubusercontent.com/componenta/http/$HTTP_TOKEN_SOURCE_SHA/composer.json" \
-            --output "$manifest"
-          repository="$(php -r '
-              $package = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
-              $sha = getenv("HTTP_TOKEN_SOURCE_SHA");
-              $package["version"] = "2.1.0";
-              $package["dist"] = [
-                  "type" => "zip",
-                  "url" => "https://api.github.com/repos/componenta/http/zipball/" . $sha,
-                  "reference" => $sha,
-              ];
-              echo json_encode(["type" => "package", "package" => $package], JSON_THROW_ON_ERROR);
-          ' "$manifest")"
-          composer config repositories.http-token-commit --json "$repository"
+      - uses: componenta/skeleton/.github/actions/source-packages@01ab40287334708b4cbabf8ef8d3f2424f55f5be
+        with:
+          manifest: integration/composer.json
+          packages: config http
       - run: composer update --working-dir=integration --no-interaction --prefer-dist --no-progress
       - name: Verify the installed HTTP token source
-        if: github.ref == 'refs/heads/refactor/shared-http-token-scan'
+        if: github.ref == 'refs/heads/refactor/shared-contracts-20261212'
         working-directory: integration
         shell: bash
         run: |
