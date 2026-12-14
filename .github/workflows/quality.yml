@@ -31,7 +31,7 @@ jobs:
       - name: Verify Composer checksum
         run: printf '%s  %s\n' '59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890' "$(command -v composer)" | sha256sum --check
       - run: composer validate --strict
-      - uses: componenta/skeleton/.github/actions/source-packages@01ab40287334708b4cbabf8ef8d3f2424f55f5be
+      - uses: componenta/skeleton/.github/actions/source-packages@2c0aa0e7f18ed503844073c6c363c11c7b0056c8
         with:
           packages: config http
       - if: matrix.dependencies == 'highest'
@@ -41,7 +41,7 @@ jobs:
       - &verify_http_tokens
 
         name: Verify the installed HTTP token source
-        if: github.ref == 'refs/heads/refactor/shared-contracts-20261212'
+        if: github.ref == 'refs/heads/dev'
         shell: bash
         run: |
           php -r '
@@ -77,7 +77,7 @@ jobs:
       - name: Verify Composer checksum
         run: printf '%s  %s\n' '59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890' "$(command -v composer)" | sha256sum --check
       - run: composer validate --strict
-      - uses: componenta/skeleton/.github/actions/source-packages@01ab40287334708b4cbabf8ef8d3f2424f55f5be
+      - uses: componenta/skeleton/.github/actions/source-packages@2c0aa0e7f18ed503844073c6c363c11c7b0056c8
         with:
           packages: config http
       - run: composer update --no-interaction --prefer-dist --no-progress

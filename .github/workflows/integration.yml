@@ -29,13 +29,13 @@ jobs:
         run: |
           mkdir .ci-under-test
           git archive HEAD | tar -x -C .ci-under-test
-      - uses: componenta/skeleton/.github/actions/source-packages@01ab40287334708b4cbabf8ef8d3f2424f55f5be
+      - uses: componenta/skeleton/.github/actions/source-packages@2c0aa0e7f18ed503844073c6c363c11c7b0056c8
         with:
           manifest: integration/composer.json
           packages: config http
       - run: composer update --working-dir=integration --no-interaction --prefer-dist --no-progress
       - name: Verify the installed HTTP token source
-        if: github.ref == 'refs/heads/refactor/shared-contracts-20261212'
+        if: github.ref == 'refs/heads/dev'
         working-directory: integration
         shell: bash
         run: |
