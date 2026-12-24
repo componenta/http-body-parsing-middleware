@@ -6,7 +6,7 @@ PSR-15 промежуточный обработчик для разбора т�
 
 ## Установка
 
-Требуется PHP 8.4+ с расширениями mbstring и ctype. Провайдер совместим по ограничению Composer с Config 3 и 4.
+Требуется PHP 8.4+ с расширениями mbstring и ctype. Composer устанавливает `componenta/config ^4.1` и `componenta/http ^2.2`.
 
 ```bash
 composer require componenta/http-body-parsing-middleware

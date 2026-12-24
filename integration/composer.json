@@ -10,23 +10,25 @@
             "options": {
                 "symlink": false,
                 "versions": {
-                    "componenta/http-body-parsing-middleware": "2.0.0"
+                    "componenta/http-body-parsing-middleware": "2.0.1"
                 }
             }
         }
     ],
     "require": {
         "php": "^8.5.13",
+        "componenta/clock": "^2.1",
         "componenta/config": "^4.1",
-        "componenta/di": "^6.0",
-        "componenta/session": "^2.0",
-        "componenta/http-body-parsing-middleware": "^2.0",
+        "componenta/di": "^6.1",
+        "componenta/rate-limiter": "^1.1",
+        "componenta/session": "^3.0",
+        "componenta/http-body-parsing-middleware": "^2.0.1",
         "nyholm/psr7": "^1.8.2",
         "psr/http-factory": "^1.1",
-        "componenta/http-csrf-middleware": "^4.0",
-        "componenta/http-cors-middleware": "^4.0",
-        "componenta/http-throttle-middleware": "^2.0",
-        "componenta/http-trusted-proxy-middleware": "^2.0"
+        "componenta/http-csrf-middleware": "^4.0.2",
+        "componenta/http-cors-middleware": "^4.0.2",
+        "componenta/http-throttle-middleware": "^2.0.1",
+        "componenta/http-trusted-proxy-middleware": "^2.0.1"
     },
     "minimum-stability": "stable",
     "prefer-stable": true

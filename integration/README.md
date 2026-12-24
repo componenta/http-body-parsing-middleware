@@ -1,6 +1,8 @@
 # Middleware integration fixture
 
-The workflow installs the current Body Parsing revision with the following public repository snapshots:
+The smoke test uses the current Throttle constructor with a configured `RateLimiter`. A `FrozenClock` and `FileBackend` keep the quota at four requests per 60-second window. Each discovery mode uses its own temporary directory. The CSRF layer publishes the token alone.
+
+The following source snapshots document the earlier comparison run. They predate the change to the Throttle constructor.
 
 - `componenta/di` — `e203077d12048936f078d37d1cf3badd661e1716`
 - `componenta/http-csrf-middleware` — `3648984ab056e3005fe7ac24cc01d2060e5f4bbc`
@@ -12,4 +14,4 @@ The fixture constructs all five middleware packages via DI 6 and Config 4, then 
 
 The PSR-15 chain is assembled locally because the current Componenta Pipeline, App HTTP and RoadRunner dependency constraints conflict with DI 6's Config 4 requirement. This is not an actual RoadRunner worker test. The fixture is isolated from runtime and regular development dependencies.
 
-The workflow uses pinned snapshots so re-running it is deterministic at the repository revision level. Update the pins when auditing newer middleware or DI revisions.
+The [historical comparison](comparison/README.md) uses its own dependency set and source snapshots.

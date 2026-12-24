@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/vendor/autoload.php';
 
+use Componenta\Clock\FrozenClock;
 use Componenta\Config\Config;
 use Componenta\Config\ConfigKey;
 use Componenta\Config\ContainerValue;
@@ -16,10 +17,12 @@ use Componenta\Http\Middleware\Cors\CorsConfiguration;
 use Componenta\Http\Middleware\Cors\CorsMiddleware;
 use Componenta\Http\Middleware\Csrf\SessionCsrfTokenManager;
 use Componenta\Http\Middleware\Csrf\CsrfMiddleware;
-use Componenta\Http\Middleware\Throttle\FileRateLimiter;
 use Componenta\Http\Middleware\Throttle\ThrottleMiddleware;
 use Componenta\Http\Middleware\TrustedProxy\TrustedProxyConfiguration;
 use Componenta\Http\Middleware\TrustedProxy\TrustedProxyMiddleware;
+use Componenta\RateLimiter\Backend\FileBackend;
+use Componenta\RateLimiter\Policy\FixedWindowPolicy;
+use Componenta\RateLimiter\RateLimiter;
 use Componenta\Session\Session;
 use Componenta\Session\SessionId;
 use Componenta\Session\SessionInterface;
@@ -79,11 +82,13 @@ function runIntegration(bool $targeted): void
                     allowCredentials: true,
                 ), $c->service(ResponseFactoryInterface::class)),
             ThrottleMiddleware::class => static fn(ContainerValue $c): ThrottleMiddleware =>
-                new ThrottleMiddleware(new FileRateLimiter($directory, static fn(): int => 100),
-                    $c->service(ResponseFactoryInterface::class), limit: 4, policy: 'integration'),
+                new ThrottleMiddleware(
+                    new RateLimiter('integration', new FixedWindowPolicy(4, 60_000), new FileBackend($directory, new FrozenClock(100, 'UTC'))),
+                    $c->service(ResponseFactoryInterface::class),
+                ),
             CsrfMiddleware::class => static fn(ContainerValue $c): CsrfMiddleware =>
                 new CsrfMiddleware(SessionCsrfTokenManager::fromRequest(...),
-                    $c->service(ResponseFactoryInterface::class), exposeTokenManager: false),
+                    $c->service(ResponseFactoryInterface::class)),
         ];
         $assembly = new ContainerFactory();
         $config = new Config([], new Environment([]));
@@ -101,7 +106,7 @@ function runIntegration(bool $targeted): void
                 check($request->getUri()->getScheme() === 'https', 'Wrong external scheme.');
                 check($request->getUri()->getHost() === 'shop.example.test', 'Wrong external host.');
                 check(!$request->hasHeader('X-Forwarded-For'), 'Raw forwarding metadata escaped.');
-                check($request->getAttribute(CsrfMiddleware::ATTR_TOKEN_MANAGER) === null, 'Manager escaped.');
+                check($request->getAttribute('csrf_token_manager') === null, 'Manager escaped.');
                 $response = $this->factory->createResponse(200)->withHeader('Cache-Control', 'private, no-store');
                 if ($request->getMethod() === 'GET') {
                     $response->getBody()->write((string) $request->getAttribute(CsrfMiddleware::ATTR_TOKEN));

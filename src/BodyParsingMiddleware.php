@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Http\Middleware;
 
+use Componenta\Http\HttpToken;
 use Componenta\Http\Middleware\Body\HeaderParameters;
 use Componenta\Http\Middleware\Body\MultipartParser;
 use Componenta\Http\Middleware\Body\MultipartPart;
@@ -54,7 +55,8 @@ final readonly class BodyParsingMiddleware implements MiddlewareInterface
                 throw BodyParsingException::tooLarge('Content-Type exceeds configured limit.');
             }
             [$mediaType] = HeaderParameters::parse($contentType);
-            if (preg_match("@^[!#$%&'*+.^_\x60|~0-9a-z-]+/[!#$%&'*+.^_\x60|~0-9a-z-]+$@D", $mediaType) !== 1) {
+            $parts = explode('/', $mediaType, 3);
+            if (count($parts) !== 2 || !HttpToken::isValid($parts[0]) || !HttpToken::isValid($parts[1])) {
                 throw BodyParsingException::malformed('Invalid Content-Type.');
             }
             if ($mediaType === 'multipart/form-data' && $request->getUploadedFiles() === []) {
