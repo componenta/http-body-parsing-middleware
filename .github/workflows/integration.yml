@@ -29,7 +29,7 @@ jobs:
         run: |
           mkdir .ci-under-test
           git archive HEAD | tar -x -C .ci-under-test
-      - uses: componenta/skeleton/.github/actions/source-packages@846742991dd8994be7b95d45e2b9f6adfda6afa0
+      - uses: componenta/skeleton/.github/actions/source-packages@e76ff78d36d8b26984e426933e860b869e47da60
         with:
           manifest: integration/composer.json
           packages: config http

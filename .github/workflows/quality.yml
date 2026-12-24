@@ -31,7 +31,7 @@ jobs:
       - name: Verify Composer checksum
         run: printf '%s  %s\n' '59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890' "$(command -v composer)" | sha256sum --check
       - run: composer validate --strict
-      - uses: componenta/skeleton/.github/actions/source-packages@846742991dd8994be7b95d45e2b9f6adfda6afa0
+      - uses: componenta/skeleton/.github/actions/source-packages@e76ff78d36d8b26984e426933e860b869e47da60
         with:
           packages: config http
       - if: matrix.dependencies == 'highest'
@@ -77,7 +77,7 @@ jobs:
       - name: Verify Composer checksum
         run: printf '%s  %s\n' '59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890' "$(command -v composer)" | sha256sum --check
       - run: composer validate --strict
-      - uses: componenta/skeleton/.github/actions/source-packages@846742991dd8994be7b95d45e2b9f6adfda6afa0
+      - uses: componenta/skeleton/.github/actions/source-packages@e76ff78d36d8b26984e426933e860b869e47da60
         with:
           packages: config http
       - run: composer update --no-interaction --prefer-dist --no-progress
