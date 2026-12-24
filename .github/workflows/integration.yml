@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 env:
-  HTTP_TOKEN_SOURCE_SHA: d4706875396bdea2462aa4efa1a458c0ec1a3f89
+  HTTP_TOKEN_SOURCE_SHA: a3162408d538bc85b291f15946016a1c1c78cfb1
 
 jobs:
   integration:
@@ -29,7 +29,7 @@ jobs:
         run: |
           mkdir .ci-under-test
           git archive HEAD | tar -x -C .ci-under-test
-      - uses: componenta/skeleton/.github/actions/source-packages@2c0aa0e7f18ed503844073c6c363c11c7b0056c8
+      - uses: componenta/skeleton/.github/actions/source-packages@846742991dd8994be7b95d45e2b9f6adfda6afa0
         with:
           manifest: integration/composer.json
           packages: config http
