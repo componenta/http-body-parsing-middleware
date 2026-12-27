@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Http\Middleware\Tests;
 
+use Componenta\Http\Middleware\Body\HeaderParameters;
 use Componenta\Http\Middleware\Body\MultipartParser;
 use Componenta\Http\Middleware\Body\MultipartPart;
 use Componenta\Http\Middleware\BodyParsingException;
@@ -56,6 +57,44 @@ final class MultipartContractTest extends TestCase
     {
         $this->expectException(BodyParsingException::class);
         (new MultipartParser())->extractBoundary($header);
+    }
+
+    public function testHeaderParameterErrorsDistinguishTheInvalidSeparatorAndDuplicateName(): void
+    {
+        $parser = new MultipartParser();
+        foreach ([
+            'multipart/form-data; boundary="b" trailing' => 'Invalid header parameter separator.',
+            'multipart/form-data; boundary=b; BOUNDARY=c' => 'Invalid or duplicate header parameter.',
+            'multipart/form-data; boundary="b' . chr(92) => 'Unterminated quoted parameter.',
+        ] as $header => $message) {
+            try {
+                $parser->extractBoundary($header);
+                self::fail('Expected invalid header parameters.');
+            } catch (BodyParsingException $exception) {
+                self::assertSame(400, $exception->status);
+                self::assertSame($message, $exception->getMessage());
+            }
+        }
+    }
+
+    public function testMediaTypeWithoutParametersRemovesLeadingAndTrailingWhitespace(): void
+    {
+        self::assertSame(['text/plain', []], HeaderParameters::parse(" \tTEXT/PLAIN\t "));
+    }
+
+    public function testClosingDelimiterCanEndAtEofWithAnExactPaddingBudget(): void
+    {
+        $parser = new MultipartParser(new BodyParsingLimits(maxHeaderBytes: 4));
+        self::assertSame([], $parser->parse('--b--', 'b'));
+        self::assertSame([], $parser->parse("--b-- \t  ", 'b'));
+
+        try {
+            $parser->parse("--b-- \t   ", 'b');
+            self::fail('Expected the delimiter padding limit to be enforced.');
+        } catch (BodyParsingException $exception) {
+            self::assertSame(413, $exception->status);
+            self::assertSame('Multipart delimiter padding exceeds configured limit.', $exception->getMessage());
+        }
     }
 
     public function testStringApiPreservesAllPartsAcrossMultipleInternalReads(): void

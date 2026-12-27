@@ -79,6 +79,38 @@ final class MultipartStreamingTest extends TestCase
         self::assertSame(strlen($body), $offset);
     }
 
+    public function testHeaderBudgetAccumulatesAcrossCompleteAndPartialLines(): void
+    {
+        $headers = "Content-Disposition: form-data; name=x\r\nX-Description: left:right\r\n";
+        $body = "--b\r\n" . $headers . "\r\nvalue\r\n--b--\r\n";
+        $factory = new Psr17Factory();
+        foreach ([strlen($headers), strlen($headers) - 4] as $limit) {
+            $offset = 0;
+            $source = $this->createStub(StreamInterface::class);
+            $source->method('read')->willReturnCallback(static function (int $length) use (&$offset, $body): string {
+                $chunk = substr($body, $offset, min($length, 2));
+                $offset += strlen($chunk);
+                return $chunk;
+            });
+            $source->method('eof')->willReturnCallback(static function () use (&$offset, $body): bool {
+                return $offset === strlen($body);
+            });
+            try {
+                $parts = [];
+                foreach ((new MultipartParser())->parseStream($source, 'b', $factory, new BodyParsingLimits(maxHeaderBytes: $limit)) as [$metadata, $stream]) {
+                    $parts[] = [$metadata->headers['x-description'] ?? null, $stream->getContents()];
+                    $stream->close();
+                }
+                self::assertSame(strlen($headers), $limit);
+                self::assertSame([['left:right', 'value']], $parts);
+            } catch (BodyParsingException $exception) {
+                self::assertSame(strlen($headers) - 4, $limit);
+                self::assertSame(413, $exception->status);
+                self::assertSame('Multipart headers exceed configured limit.', $exception->getMessage());
+            }
+        }
+    }
+
     public function testStreamingApiRejectsInvalidBoundaryEvenWhenDelimitersMatch(): void
     {
         $factory = new Psr17Factory();
@@ -134,6 +166,125 @@ final class MultipartStreamingTest extends TestCase
         $upload = $handler->request->getUploadedFiles()['file'];
         self::assertSame(strlen($data), $upload->getSize());
         self::assertSame($data, $upload->getStream()->getContents());
+    }
+
+    public function testReplayAcceptsTheExactBodyLimitAndConsumesOnlyOneExtraByteOnOverflow(): void
+    {
+        $factory = new Psr17Factory();
+        $body = "--b\r\nContent-Disposition: form-data; name=label\r\n\r\nvalue\r\n--b--\r\n";
+        $middleware = new BodyParsingMiddleware($factory, $factory, responseFactory: $factory,
+            limits: new BodyParsingLimits(maxBodyBytes: strlen($body)));
+
+        foreach ([$body, $body . 'extra epilogue'] as $input) {
+            $cursor = 0;
+            $emptyReads = 0;
+            $source = $this->createStub(StreamInterface::class);
+            $source->method('isSeekable')->willReturn(false);
+            $source->method('getSize')->willReturn(null);
+            $source->method('read')->willReturnCallback(static function (int $length) use (&$cursor, &$emptyReads, $input): string {
+                self::assertGreaterThan(0, $length);
+                $chunk = substr($input, $cursor, min($length, 7));
+                $cursor += strlen($chunk);
+                if ($chunk === '') {
+                    self::assertSame(1, ++$emptyReads, 'The completed body must not be read again.');
+                }
+                return $chunk;
+            });
+            $source->method('eof')->willReturnCallback(static function () use (&$cursor, $input): bool {
+                return $cursor === strlen($input);
+            });
+            $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', 'multipart/form-data; boundary=b')
+                ->withBody($source);
+            $handler = $this->createMock(RequestHandlerInterface::class);
+            if ($input === $body) {
+                $handler->expects(self::once())->method('handle')->willReturnCallback(static function (ServerRequestInterface $parsed) use ($body, $factory): ResponseInterface {
+                    self::assertSame(['label' => 'value'], $parsed->getParsedBody());
+                    self::assertSame($body, $parsed->getBody()->getContents());
+                    return $factory->createResponse(204);
+                });
+                self::assertSame(204, $middleware->process($request, $handler)->getStatusCode());
+                self::assertSame(strlen($body), $cursor);
+            } else {
+                $handler->expects(self::never())->method('handle');
+                self::assertSame(413, $middleware->process($request, $handler)->getStatusCode());
+                self::assertSame(strlen($body) + 1, $cursor);
+            }
+        }
+    }
+
+    public function testStreamingPartAndBodyLimitsAccumulateAcrossChunks(): void
+    {
+        $factory = new Psr17Factory();
+        $parser = new MultipartParser();
+        $payload = str_repeat('abc', 3000);
+        $body = "--b\r\nContent-Disposition: form-data; name=value\r\n\r\n" . $payload . "\r\n--b--\r\nepilogue";
+        $limitsByOutcome = [
+            '' => new BodyParsingLimits(maxBodyBytes: strlen($body), maxPartBytes: strlen($payload)),
+            'Multipart body exceeds configured limit.' => new BodyParsingLimits(maxBodyBytes: strlen($body) - 1),
+            'Multipart part exceeds configured limit.' => new BodyParsingLimits(maxPartBytes: strlen($payload) - 1),
+        ];
+
+        foreach ($limitsByOutcome as $message => $limits) {
+            $cursor = 0;
+            $emptyReads = 0;
+            $source = $this->createStub(StreamInterface::class);
+            $source->method('read')->willReturnCallback(static function (int $length) use (&$cursor, &$emptyReads, $body, $limits): string {
+                self::assertGreaterThan(0, $length);
+                self::assertLessThanOrEqual(8192, $length);
+                self::assertLessThanOrEqual($limits->maxBodyBytes - $cursor + 1, $length);
+                $chunk = substr($body, $cursor, min($length, 251));
+                $cursor += strlen($chunk);
+                if ($chunk === '') {
+                    self::assertSame(1, ++$emptyReads, 'The completed body must not be read again.');
+                }
+                return $chunk;
+            });
+            $source->method('eof')->willReturnCallback(static function () use (&$cursor, $body): bool {
+                return $cursor === strlen($body);
+            });
+            $contents = [];
+            try {
+                foreach ($parser->parseStream($source, 'b', $factory, $limits) as [$metadata, $stream]) {
+                    $contents[$metadata->getName()] = $stream->getContents();
+                    $stream->close();
+                }
+                self::assertSame('', $message);
+                self::assertSame(['value' => $payload], $contents);
+                self::assertSame(strlen($body), $cursor);
+            } catch (BodyParsingException $exception) {
+                self::assertSame($message, $exception->getMessage());
+                self::assertSame(413, $exception->status);
+            }
+        }
+    }
+
+    public function testOrdinaryFieldsAcceptCaseInsensitiveTransferEncodingAndReleaseTheirStreams(): void
+    {
+        $factory = new Psr17Factory();
+        $body = "--b\r\nContent-Disposition: form-data; name=label\r\nContent-Transfer-Encoding: 8BIT\r\n\r\nvalue\r\n"
+            . "--b\r\nContent-Disposition: form-data; name=\"  \"\r\n\r\nignored\r\n--b--\r\n";
+        $owned = [];
+        $streams = $this->createStub(StreamFactoryInterface::class);
+        $streams->method('createStreamFromResource')->willReturnCallback(static function ($resource) use (&$owned, $factory): StreamInterface {
+            $stream = $factory->createStreamFromResource($resource);
+            $owned[] = $stream;
+            return $stream;
+        });
+        $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', 'multipart/form-data; boundary=b')
+            ->withBody($factory->createStream($body));
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->expects(self::once())->method('handle')->willReturnCallback(static function (ServerRequestInterface $parsed) use ($factory): ResponseInterface {
+            self::assertSame(['label' => 'value'], $parsed->getParsedBody());
+            return $factory->createResponse(204);
+        });
+
+        $middleware = new BodyParsingMiddleware($streams, $factory, responseFactory: $factory);
+        self::assertSame(204, $middleware->process($request, $handler)->getStatusCode());
+        self::assertCount(2, $owned);
+        foreach ($owned as $stream) {
+            self::assertFalse($stream->isReadable());
+        }
+        self::assertTrue($request->getBody()->isReadable());
     }
 
     public function testFailureClosesAlreadyCreatedUploadStreams(): void

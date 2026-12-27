@@ -64,6 +64,82 @@ final class BodyParsingContractTest extends TestCase
         }
     }
 
+    public function testEmptySeekableStructuredBodyPreservesTheRequestAndItsStream(): void
+    {
+        $factory = new Psr17Factory();
+        $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', " \tAPPLICATION/JSON\t ")
+            ->withBody($factory->createStream());
+        $handler = $this->handler();
+        $middleware = new BodyParsingMiddleware($factory, $factory, responseFactory: $factory);
+
+        self::assertSame(204, $middleware->process($request, $handler)->getStatusCode());
+        self::assertSame($request, $handler->request);
+        self::assertNull($handler->request->getParsedBody());
+        self::assertSame(0, $request->getBody()->tell());
+    }
+
+    public function testKnownOversizedBodyIsRejectedBeforeReadingOrMovingIt(): void
+    {
+        $factory = new Psr17Factory();
+        $stream = $this->createMock(StreamInterface::class);
+        $stream->method('getSize')->willReturn(65);
+        $stream->expects(self::never())->method('read');
+        $stream->expects(self::never())->method('rewind');
+        $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', 'application/json')->withBody($stream);
+        $handler = $this->handler();
+        $middleware = new BodyParsingMiddleware($factory, $factory, limits: new BodyParsingLimits(maxBodyBytes: 64), responseFactory: $factory);
+
+        self::assertSame(413, $middleware->process($request, $handler)->getStatusCode());
+        self::assertNull($handler->request);
+    }
+
+    public function testJsonRemainsCompleteWhenAnUnknownSizeStreamReturnsShortChunks(): void
+    {
+        $factory = new Psr17Factory();
+        $json = '{"label":"' . str_repeat('a', 8192) . '"}';
+        $cursor = 0;
+        $emptyReads = 0;
+        $stream = $this->createStub(StreamInterface::class);
+        $stream->method('getSize')->willReturn(null);
+        $stream->method('isSeekable')->willReturn(false);
+        $stream->method('read')->willReturnCallback(static function (int $length) use (&$cursor, &$emptyReads, $json): string {
+            self::assertGreaterThan(0, $length);
+            self::assertLessThanOrEqual(8192, $length);
+            self::assertLessThanOrEqual(strlen($json) - $cursor + 1, $length);
+            $chunk = substr($json, $cursor, min($length, 1024));
+            $cursor += strlen($chunk);
+            if ($chunk === '') {
+                self::assertSame(1, ++$emptyReads, 'The completed body must not be read again.');
+            }
+            return $chunk;
+        });
+        $stream->method('eof')->willReturnCallback(static function () use (&$cursor, $json): bool {
+            return $cursor === strlen($json);
+        });
+        $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', 'APPLICATION/JSON')->withBody($stream);
+        $handler = $this->handler();
+        $middleware = new BodyParsingMiddleware($factory, $factory, limits: new BodyParsingLimits(maxBodyBytes: strlen($json)), responseFactory: $factory);
+
+        self::assertSame(204, $middleware->process($request, $handler)->getStatusCode());
+        self::assertNotNull($handler->request);
+        self::assertSame(['label' => str_repeat('a', 8192)], $handler->request->getParsedBody());
+        self::assertSame($json, $handler->request->getBody()->getContents());
+    }
+
+    public function testLaterNestedMultipartFieldsReplaceAnEarlierScalarField(): void
+    {
+        $factory = new Psr17Factory();
+        $body = "--b\r\nContent-Disposition: form-data; name=profile\r\n\r\nold\r\n"
+            . "--b\r\nContent-Disposition: form-data; name=\"profile[name]\"\r\n\r\nnew\r\n--b--\r\n";
+        $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', 'multipart/form-data; boundary=b')
+            ->withBody($factory->createStream($body));
+        $handler = $this->handler();
+        $middleware = new BodyParsingMiddleware($factory, $factory, responseFactory: $factory);
+
+        self::assertSame(204, $middleware->process($request, $handler)->getStatusCode());
+        self::assertSame(['profile' => ['name' => 'new']], $handler->request?->getParsedBody());
+    }
+
     public function testJsonNestingLimitUsesSameStatusAsOtherBodyLimits(): void
     {
         $factory = new Psr17Factory();
@@ -267,6 +343,58 @@ final class BodyParsingContractTest extends TestCase
         self::assertSame(['name' => 'Alice'], $handler->request?->getParsedBody());
     }
 
+    public function testContentTypeLimitIncludesTheExactHeaderAndRejectsAnAdditionalParameter(): void
+    {
+        $factory = new Psr17Factory();
+        $mediaType = 'application/json';
+        $limits = new BodyParsingLimits(maxHeaderBytes: 16);
+        $middleware = new BodyParsingMiddleware($factory, $factory, limits: $limits, responseFactory: $factory);
+        $request = $factory->createServerRequest('POST', '/')->withBody($factory->createStream('{"item":1}'));
+
+        $accepted = $this->handler();
+        self::assertSame(204, $middleware->process($request->withHeader('Content-Type', $mediaType), $accepted)->getStatusCode());
+        self::assertSame(['item' => 1], $accepted->request?->getParsedBody());
+
+        $rejected = $this->handler();
+        $response = $middleware->process($request->withHeader('Content-Type', $mediaType . '; charset=utf-8'), $rejected);
+        self::assertSame(413, $response->getStatusCode());
+        self::assertNull($rejected->request);
+    }
+
+    public function testFormAcceptsExactFieldCountAndDepthWithDecodedNames(): void
+    {
+        $factory = new Psr17Factory();
+        $limits = new BodyParsingLimits(maxParts: 2, maxNestingDepth: 2);
+        $middleware = new BodyParsingMiddleware($factory, $factory, limits: $limits, responseFactory: $factory);
+        $request = $factory->createServerRequest('POST', '/')
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withBody($factory->createStream('account%5Baddress%5D%5Bcity%5D=Paris&role=reader'));
+        $handler = $this->handler();
+
+        self::assertSame(204, $middleware->process($request, $handler)->getStatusCode());
+        self::assertSame(['account' => ['address' => ['city' => 'Paris']], 'role' => 'reader'], $handler->request?->getParsedBody());
+    }
+
+    public function testMultipartCreatesDistinctRowsForEachAppendedFieldGroup(): void
+    {
+        $factory = new Psr17Factory();
+        $handler = $this->handler();
+        $limits = new BodyParsingLimits(maxParts: 3, maxNestingDepth: 2);
+        $middleware = new BodyParsingMiddleware($factory, $factory, limits: $limits, responseFactory: $factory);
+        $body = "--edge\r\nContent-Disposition: form-data; name=\" items[][code]\"\r\n\r\nbook\r\n"
+            . "--edge\r\nContent-Disposition: form-data; name=\"items[][code]\"\r\n\r\npen\r\n"
+            . "--edge\r\nContent-Disposition: form-data; name=\"customer.name\"\r\n\r\nAda\r\n--edge--\r\n";
+        $request = $factory->createServerRequest('POST', '/')
+            ->withHeader('Content-Type', 'multipart/form-data; boundary=edge')
+            ->withBody($factory->createStream($body));
+
+        self::assertSame(204, $middleware->process($request, $handler)->getStatusCode());
+        self::assertSame([
+            'items' => [['code' => 'book'], ['code' => 'pen']],
+            'customer_name' => 'Ada',
+        ], $handler->request?->getParsedBody());
+    }
+
     public function testMultipartFieldNestingUsesTheStricterParserLimit(): void
     {
         $factory = new Psr17Factory();
@@ -334,6 +462,7 @@ final class BodyParsingContractTest extends TestCase
         foreach ([
             ['maxBodyBytes' => 0], ['maxBodyBytes' => PHP_INT_MAX], ['maxPartBytes' => 0], ['maxParts' => 0],
             ['maxHeaderBytes' => 0], ['maxNestingDepth' => 0], ['maxNestingDepth' => 513],
+            ['maxPartBytes' => PHP_INT_MAX - 3], ['maxHeaderBytes' => PHP_INT_MAX - 3], ['maxParts' => PHP_INT_MAX],
         ] as $args) {
             yield [$args];
         }
@@ -344,6 +473,30 @@ final class BodyParsingContractTest extends TestCase
     {
         $this->expectException(\InvalidArgumentException::class);
         new BodyParsingLimits(...$args);
+    }
+
+    public function testDefaultLimitsAreTheDocumentedBudgets(): void
+    {
+        $limits = new BodyParsingLimits();
+
+        self::assertSame(8 * 1024 * 1024, $limits->maxBodyBytes);
+        self::assertSame(8 * 1024 * 1024, $limits->maxPartBytes);
+        self::assertSame(1000, $limits->maxParts);
+        self::assertSame(16 * 1024, $limits->maxHeaderBytes);
+        self::assertSame(64, $limits->maxNestingDepth);
+    }
+
+    public function testInclusiveLimitBoundariesAreAccepted(): void
+    {
+        $smallest = new BodyParsingLimits(1, 1, 1, 1, 1);
+        self::assertSame(1, $smallest->maxNestingDepth);
+
+        $largest = new BodyParsingLimits(PHP_INT_MAX - 1, PHP_INT_MAX - 4, PHP_INT_MAX - 1, PHP_INT_MAX - 4, 512);
+        self::assertSame(PHP_INT_MAX - 1, $largest->maxBodyBytes);
+        self::assertSame(PHP_INT_MAX - 4, $largest->maxPartBytes);
+        self::assertSame(PHP_INT_MAX - 1, $largest->maxParts);
+        self::assertSame(PHP_INT_MAX - 4, $largest->maxHeaderBytes);
+        self::assertSame(512, $largest->maxNestingDepth);
     }
 
     private function handler(): RequestHandlerInterface
