@@ -9,6 +9,11 @@ use Componenta\Http\Middleware\BodyParsingLimits;
 use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Message\StreamInterface;
 
+use function min;
+use function preg_match;
+use function str_starts_with;
+use function substr;
+
 /** Bounded MIME multipart parser with a shared streaming delimiter implementation. */
 final readonly class MultipartParser
 {

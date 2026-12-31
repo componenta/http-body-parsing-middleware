@@ -6,6 +6,8 @@ namespace Componenta\Http\Middleware\Body;
 
 use Componenta\Http\Middleware\BodyParsingException;
 
+use function preg_match;
+
 final readonly class MultipartPart
 {
     /** @var array<string, string> */

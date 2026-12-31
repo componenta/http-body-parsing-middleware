@@ -278,6 +278,33 @@ final class BodyParsingContractTest extends TestCase
         self::assertNull($handler->request);
     }
 
+    public function testIncompleteNonSeekableMultipartClosesTheReplayButNotTheRequestStream(): void
+    {
+        $factory = new Psr17Factory();
+        $source = $this->createMock(StreamInterface::class);
+        $source->method('isSeekable')->willReturn(false);
+        $source->method('eof')->willReturn(true);
+        $source->method('read')->willReturnOnConsecutiveCalls("--b\r\nContent-Disposition: form-data; name=x\r\n\r\npartial", '');
+        $source->expects(self::never())->method('close');
+        $replay = null;
+        $streams = $this->createStub(StreamFactoryInterface::class);
+        $streams->method('createStreamFromResource')->willReturnCallback(
+            static function ($resource) use ($factory, &$replay): StreamInterface {
+                return $replay = $factory->createStreamFromResource($resource);
+            },
+        );
+        $middleware = new BodyParsingMiddleware($streams, $factory, responseFactory: $factory);
+        $request = $factory->createServerRequest('POST', '/form')
+            ->withHeader('Content-Type', 'multipart/form-data; boundary=b')
+            ->withBody($source);
+        $handler = $this->handler();
+
+        self::assertSame(400, $middleware->process($request, $handler)->getStatusCode());
+        self::assertNull($handler->request);
+        self::assertInstanceOf(StreamInterface::class, $replay);
+        self::assertFalse($replay->isReadable());
+    }
+
     public function testFailedReplayAttachmentClosesTheOwnedStream(): void
     {
         $factory = new Psr17Factory();
@@ -375,6 +402,30 @@ final class BodyParsingContractTest extends TestCase
         self::assertSame(['account' => ['address' => ['city' => 'Paris']], 'role' => 'reader'], $handler->request?->getParsedBody());
     }
 
+    /** @return iterable<string, array{string, string}> */
+    public static function incompleteMultipartParameters(): iterable
+    {
+        yield 'boundary missing' => ['multipart/form-data', 'form-data; name=title'];
+        yield 'no field name' => ['multipart/form-data; boundary=b', 'form-data; filename=a.txt'];
+        yield 'empty unquoted name' => ['multipart/form-data; boundary=b', 'form-data; name=; filename=a.txt'];
+    }
+
+    #[DataProvider('incompleteMultipartParameters')]
+    public function testIncompleteMultipartParametersDoNotProduceAPartialRequest(string $type, string $disposition): void
+    {
+        $factory = new Psr17Factory();
+        $middleware = new BodyParsingMiddleware($factory, $factory, responseFactory: $factory);
+        $body = "--b\r\nContent-Disposition: form-data; name=first\r\n\r\none\r\n"
+            . "--b\r\nContent-Disposition: $disposition\r\n\r\ntwo\r\n--b--\r\n";
+        $request = $factory->createServerRequest('POST', '/form')
+            ->withHeader('Content-Type', $type)
+            ->withBody($factory->createStream($body));
+        $handler = $this->handler();
+
+        self::assertSame(400, $middleware->process($request, $handler)->getStatusCode());
+        self::assertNull($handler->request);
+    }
+
     public function testMultipartCreatesDistinctRowsForEachAppendedFieldGroup(): void
     {
         $factory = new Psr17Factory();
@@ -395,6 +446,31 @@ final class BodyParsingContractTest extends TestCase
         ], $handler->request?->getParsedBody());
     }
 
+    /** @return iterable<string, array{string, string}> */
+    public static function incompatibleUploadNames(): iterable
+    {
+        yield 'file then child' => ['photo', 'photo[detail]'];
+        yield 'child then file' => ['photo[detail]', 'photo'];
+        yield 'nested list then file' => ['photo[0][detail]', 'photo'];
+        yield 'unclosed field index' => ['photo', 'other[detail'];
+    }
+
+    #[DataProvider('incompatibleUploadNames')]
+    public function testIncompatibleUploadFieldsRejectTheWholeRequest(string $first, string $second): void
+    {
+        $factory = new Psr17Factory();
+        $middleware = new BodyParsingMiddleware($factory, $factory, responseFactory: $factory);
+        $body = "--b\r\nContent-Disposition: form-data; name=\"$first\"; filename=a.txt\r\n\r\na\r\n"
+            . "--b\r\nContent-Disposition: form-data; name=\"$second\"; filename=b.txt\r\n\r\nb\r\n--b--\r\n";
+        $request = $factory->createServerRequest('POST', '/upload')
+            ->withHeader('Content-Type', 'multipart/form-data; boundary=b')
+            ->withBody($factory->createStream($body));
+        $handler = $this->handler();
+
+        self::assertSame(400, $middleware->process($request, $handler)->getStatusCode());
+        self::assertNull($handler->request);
+    }
+
     public function testMultipartFieldNestingUsesTheStricterParserLimit(): void
     {
         $factory = new Psr17Factory();
@@ -410,16 +486,25 @@ final class BodyParsingContractTest extends TestCase
         self::assertNull($handler->request);
     }
 
-    public function testNoProgressNonSeekableStreamIsRejected(): void
+    /** @return iterable<string, array{string, bool}> */
+    public static function stalledBodies(): iterable
+    {
+        yield 'non-seekable JSON' => ['application/json', false];
+        yield 'multipart replay' => ['multipart/form-data; boundary=b', false];
+        yield 'seekable multipart' => ['multipart/form-data; boundary=b', true];
+    }
+
+    #[DataProvider('stalledBodies')]
+    public function testReadWithoutProgressBeforeEofIsRejected(string $type, bool $seekable): void
     {
         $factory = new Psr17Factory();
         $handler = $this->handler();
         $source = $this->createStub(StreamInterface::class);
-        $source->method('isSeekable')->willReturn(false);
+        $source->method('isSeekable')->willReturn($seekable);
         $source->method('getSize')->willReturn(null);
         $source->method('eof')->willReturn(false);
         $source->method('read')->willReturn('');
-        $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', 'application/json')->withBody($source);
+        $request = $factory->createServerRequest('POST', '/')->withHeader('Content-Type', $type)->withBody($source);
         self::assertSame(400, (new BodyParsingMiddleware($factory, $factory, responseFactory: $factory))->process($request, $handler)->getStatusCode());
         self::assertNull($handler->request);
     }

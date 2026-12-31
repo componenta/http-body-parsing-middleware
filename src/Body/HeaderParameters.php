@@ -7,6 +7,10 @@ namespace Componenta\Http\Middleware\Body;
 use Componenta\Http\HttpToken;
 use Componenta\Http\Middleware\BodyParsingException;
 
+use function strpos;
+use function substr;
+use function trim;
+
 /** @internal */
 final class HeaderParameters
 {

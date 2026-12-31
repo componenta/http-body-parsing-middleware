@@ -19,6 +19,13 @@ use Psr\Http\Message\UploadedFileInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
+use function in_array;
+use function max;
+use function min;
+use function preg_match;
+use function str_contains;
+use function strtr;
+
 final readonly class BodyParsingMiddleware implements MiddlewareInterface
 {
     /** Root JSON kind; distinguishes scalar wrappers from user objects. */

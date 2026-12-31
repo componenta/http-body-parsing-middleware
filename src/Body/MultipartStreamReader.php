@@ -8,6 +8,14 @@ use Componenta\Http\HttpToken;
 use Componenta\Http\Middleware\BodyParsingException;
 use Componenta\Http\Middleware\BodyParsingLimits;
 
+use function min;
+use function preg_match;
+use function preg_replace;
+use function str_contains;
+use function strpos;
+use function substr;
+use function trim;
+
 /** @internal Single-use bounded reader. A read callback returns an empty string only at EOF. */
 final class MultipartStreamReader
 {

@@ -50,6 +50,26 @@ final class BodyParsingMiddlewareTest extends TestCase
         self::assertSame(["field+\x60|~" => 'Alice'], $request->getParsedBody());
     }
 
+    public function testRepeatedUploadNamesKeepAllThreeDecodedFilesInWireOrder(): void
+    {
+        $body = "--b\r\nContent-Disposition: form-data; name=scan; filename=first.txt\r\n\r\none\r\n"
+            . "--b\r\nContent-Disposition: form-data; name=scan; filename=second.txt\r\n"
+            . "Content-Transfer-Encoding: Base64\r\n\r\ndHdv\r\n"
+            . "--b\r\nContent-Disposition: form-data; name=scan; filename=third.txt\r\n"
+            . "Content-Transfer-Encoding: quoted-printable\r\n\r\nthree=21\r\n--b--\r\n";
+
+        $request = $this->parse('multipart/form-data; boundary=b', $body);
+        $files = $request->getUploadedFiles()['scan'];
+        self::assertIsArray($files);
+        self::assertSame([0, 1, 2], array_keys($files));
+        foreach (['first.txt' => 'one', 'second.txt' => 'two', 'third.txt' => 'three!'] as $name => $contents) {
+            $file = array_shift($files);
+            self::assertInstanceOf(UploadedFileInterface::class, $file);
+            self::assertSame($name, $file->getClientFilename());
+            self::assertSame($contents, (string) $file->getStream());
+        }
+    }
+
     public function testUploadedFilesNormalizeOnlyTheRootAndPreserveArrayOrder(): void
     {
         $body = "--test-boundary\r\n"
